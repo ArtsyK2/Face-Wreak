@@ -3,14 +3,11 @@ import numpy as np
 
 from helper_fns import *
 
+Names, Embds = Load_NPZ()
 
 # --- Embeddings file handling ---
 EMBD_FILE = 'embedings.npz'
-np.savez(
-    EMBD_FILE,
-    Names=np.array(["Dummy"]),
-    Embeddings=np.random.rand(1, 128)
-)
+Reset_data()
 
 models = {
     'Model 1' : 'Models\FaceWreak_v1.onnx',
@@ -67,6 +64,12 @@ if cap_mode == 'Picture Upload':
             st.subheader(Invalid)
         else:
             st.subheader(error)
+    if isWreak == 'New Face Entry':
+        Name = st.text_input("Enter Person's Name:")
+        if Name != '' or Name not in Names:
+            msg = New_Face(model, Name, img)
+            st.write(msg)
+
     
 if cap_mode == 'VideoUpload':
     vid = Upload_Vid()

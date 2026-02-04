@@ -13,6 +13,13 @@ THRESHOLD = 0.6
 
 YOLO_model = YOLO(os.path.join('Models', 'FaceYOLOv8.pt'))
 
+def Reset_data():
+    np.savez(
+    EMBEDDINGS_FILE,
+    Names=np.array(["Dummy"]),
+    Embeddings=np.random.rand(1, 128)
+    )
+    
 def Load_NPZ():
     data = np.load(EMBEDDINGS_FILE)
         
@@ -22,32 +29,82 @@ def Load_NPZ():
 
 def Add_Embd(name, embd):
     Names, Embds = Load_NPZ()
+    
+    embd = np.asarray(embd).reshape(1, -1)
 
-    Names = np.concatenate([Names, name])
+    Names = np.append(Names, name)
     Embds = np.vstack([Embds, embd])
 
     np.savez(EMBEDDINGS_FILE, Names=Names, Embeddings=Embds)
 
-def Process_Image(path):
+def Process_Image(image, boxes):
     transform = transforms.Compose([
     transforms.Resize((224, 224)),
     transforms.ToTensor(),
     transforms.Normalize(mean=[0.485, 0.456, 0.406],
                          std=[0.229, 0.224, 0.225]),
                          ])
-    img = Image.open(path)
+    
+    img = image
+
+    for box in boxes:
+        x1, y1, x2, y2 = map(int, box.xyxy[0])
+    img = img.crop((x1, y1, x2, y2))
+
     img = transform(img)
+    img = img.unsqueeze(0).numpy()
     return img
 
-def Extract_Face_Emb(path, img):
+def Extract_Face_Emb(model_path, img):
     try:
-        session = ort.InferenceSession(path)
+        result = YOLO_model(img)
+        res = result[0]
+
+        session = ort.InferenceSession(model_path)
         input_name = session.get_inputs()[0].name
         output_name = session.get_outputs()[0].name
+
+        img = Process_Image(img, res.boxes)
+
         out_embd = session.run([output_name], {input_name : img})
-        return out_embd, None
+        return np.array(out_embd), None
     except Exception as e:
         return None, f"Error Extracting Face Features: {str(e)}"
+    
+def Recognize(img, model):
+    Names, Embds = Load_NPZ()
+
+    if len(Embds) == 0:
+        err = "No faces in the Database! Add new Face identities"
+        return None, None, err
+    
+    embd, error = Extract_Face_Emb(model, img)
+    if error:
+        return None, None, error
+    
+    Embds = Embds.reshape(len(Embds), -1)
+    embd  = embd.reshape(-1)
+
+    Embds = Embds / np.linalg.norm(Embds, axis=1, keepdims=True)
+    embd  = embd / np.linalg.norm(embd)
+    
+    similarities = np.dot(Embds, embd)
+
+    best_match_idx = np.argmax(similarities)
+    best_sim = similarities[best_match_idx]
+
+    if best_sim >= THRESHOLD:
+        return Names[best_match_idx], None, None
+    else:
+        return None, f"Unable to Identify", None
+
+def New_Face(model, name, img):
+    emb1, error = Extract_Face_Emb(model, img)
+    if error:
+        return error
+    
+    Add_Embd(name, emb1)
+    return f"Succesfully added '{name.strip()}' to the Database"
 
 def Draw_faces(frame):
     faces  = YOLO_model(frame, conf=0.4, verbose=False)
@@ -134,32 +191,3 @@ def Upload_Vid():
                             type=['mp4', 'avi', 'mov'])
      if uploaded_file is not None:
         return uploaded_file
-
-def Recognize(img, model):
-    Names, Embds = Load_NPZ()
-
-    if len(Embds) < 2:
-        err = "No faces in the Database! Add new Face identities"
-        return None, None, err
-    
-    embd, error = Extract_Face_Emb(model, img)
-    if error:
-        return None, None, error
-    
-    similarities = np.dot(Embds, embd)
-
-    best_match_idx = np.argmax(similarities)
-    best_sim = similarities[best_match_idx]
-
-    if best_sim >= THRESHOLD:
-        return Names[best_match_idx], None, None
-    else:
-        return None, f"Unable to Identify", None
-
-def New_Face(file, model, name, img):
-    emb1, error = Extract_Face_Emb(model, img)
-    if error:
-        return error
-    
-    Add_Embd(file, name, emb1)
-    return f"Succesfully added '{name.strip()}' to the Database"
